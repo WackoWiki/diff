@@ -1,6 +1,6 @@
 {
     "name": "wackowiki/diff",
-    "description": "PHP diff library modernized for PHP 8.5",
+    "description": "PHP diff library modernized for PHP 8.4",
     "type": "library",
     "license": "GPL-2.0-or-later",
     "authors": [
@@ -32,10 +32,11 @@
         "source": "https://github.com/wackowiki/diff"
     },
     "require": {
-        "php": ">=8.3"
+        "php": ">=8.4"
     },
     "require-dev": {
-        "phpunit/phpunit": "^11.5"
+        "phpstan/phpstan": "^2.4",
+        "phpunit/phpunit": "^12.5"
     },
     "autoload": {
         "psr-4": {
@@ -51,9 +52,20 @@
         "sort-packages": true
     },
     "scripts": {
-        "test": "phpunit",
-        "test:verbose": "phpunit --testdox",
-        "test:coverage": "phpunit --coverage-text",
+        "phpstan": "phpstan analyse --memory-limit=1G",
+        "phpunit": "phpunit",
+        "test": [
+            "@phpstan",
+            "@phpunit"
+        ],
+        "test:verbose": [
+            "@phpstan",
+            "@phpunit --testdox"
+        ],
+        "test:coverage": [
+            "@phpstan",
+            "@phpunit --coverage-text"
+        ],
         "test:filter": "phpunit --filter"
     }
 }

@@ -61,6 +61,15 @@ final class SideTest extends TestCase
 		$this->assertTrue($side->isend());
 	}
 
+	public function test_constructor_keeps_a_leading_zero_character(): void
+	{
+		$side = new Side('0');
+
+		$this->assertSame('0', $side->character);
+		$this->assertSame(1, $side->length);
+		$this->assertFalse($side->isend());
+	}
+
 	public function test_getposition_returns_current_position(): void
 	{
 		$side = new Side('hello world');
@@ -91,6 +100,15 @@ final class SideTest extends TestCase
 		$side->nextchar();
 
 		$this->assertSame('', $side->character);
+	}
+
+	public function test_nextchar_advances_over_a_zero_character(): void
+	{
+		$side = new Side('10');
+		$side->nextchar();
+
+		$this->assertSame('0', $side->character);
+		$this->assertFalse($side->isend());
 	}
 
 	public function test_isend_returns_true_when_cursor_equals_length(): void
@@ -184,6 +202,15 @@ final class SideTest extends TestCase
 		$this->assertSame('', $out);
 	}
 
+	public function test_split_file_into_words_keeps_zero_characters(): void
+	{
+		$side = new Side('a0 b');
+		$out = '';
+		$side->split_file_into_words($out);
+
+		$this->assertSame("a0\nb\n", $out);
+	}
+
 	public function test_init_resets_position_and_cursor(): void
 	{
 		$side = new Side('hello world');
@@ -196,6 +223,16 @@ final class SideTest extends TestCase
 		$this->assertSame(0, $side->position);
 		$this->assertSame(0, $side->cursor);
 		$this->assertSame('h', $side->character);
+	}
+
+	public function test_init_restores_a_leading_zero_character(): void
+	{
+		$side = new Side('0');
+		$side->nextchar();
+
+		$side->init();
+
+		$this->assertSame('0', $side->character);
 	}
 
 	public function test_copy_whitespace_appends_to_output(): void
@@ -271,30 +308,18 @@ final class SideTest extends TestCase
 	}
 
 	/**
-	 * Documents known parser quirks in Diff\Side::decode_directive_line().
+	 * Documents the parsing behaviour of Diff\Side::decode_directive_line().
 	 *
-	 * KNOWN ISSUE #1: Multi-digit numbers only parse first digit
+	 * A directive line looks like "1,3c2,4" and is decoded into four
+	 * line numbers:
 	 *
-	 *   When a state encounters a multi-digit number (e.g., "10" or "12"),
-	 *   only the FIRST digit is parsed. Subsequent digits are skipped.
+	 *   argument[0]  first line of the left  hand side
+	 *   argument[1]  last  line of the left  hand side
+	 *   argument[2]  first line of the right hand side
+	 *   argument[3]  last  line of the right hand side
 	 *
-	 *   Example: "5a10\n" → argument[2] = 1, not 10
-	 *   Example: "3,5c8,10\n" → argument[3] = 1, not 10
-	 *
-	 * KNOWN ISSUE #2: 'a' and 'c' directives return false
-	 *
-	 *   decode_directive_line() returns false for 'a' and 'c' directives
-	 *   even when well-formed. The 'd' directive parses successfully.
-	 *   This persists from the original library lineage.
-	 *
-	 * RESOLVED: $value carry-over between non-digit states
-	 *
-	 *   Previously, $value retained the previous state's digit parse
-	 *   value for non-digit states (argument[1] and argument[3]).
-	 *   This has been fixed; these slots now correctly contain 0.
-	 *
-	 * These tests document the CURRENT post-patch behavior. They will
-	 * need to be updated once the remaining issues are properly fixed.
+	 * All three directive letters ("a", "c" and "d") are supported and
+	 * multi digit line numbers are parsed completely.
 	 *
 	 * @see KNOWN_ISSUES.md
 	 */
@@ -303,15 +328,9 @@ final class SideTest extends TestCase
 		$side = new Side("5a10\n");
 		$result = $side->decode_directive_line();
 
-		// KNOWN ISSUE #2: 'a' directive returns false
-		$this->assertFalse($result, 'KNOWN ISSUE #2: "a" directive returns false');
-
-		// Directive letter IS captured
+		$this->assertTrue($result);
 		$this->assertSame('a', $side->directive);
-
-		// POST-PATCH: $value carry-over is FIXED
-		// REMAINING: multi-digit "10" parsed as "1" (issue #1)
-		$this->assertSame([5, 0, 1, 0], $side->argument);
+		$this->assertSame([5, 0, 10, 0], $side->argument);
 	}
 
 	public function test_decode_directive_line_delete(): void
@@ -319,11 +338,8 @@ final class SideTest extends TestCase
 		$side = new Side("5,7d3\n");
 		$result = $side->decode_directive_line();
 
-		// 'd' directive works correctly
 		$this->assertTrue($result);
 		$this->assertSame('d', $side->directive);
-
-		// POST-PATCH: $value carry-over is FIXED
 		$this->assertSame([5, 7, 3, 0], $side->argument);
 	}
 
@@ -332,14 +348,9 @@ final class SideTest extends TestCase
 		$side = new Side("3,5c8,10\n");
 		$result = $side->decode_directive_line();
 
-		// KNOWN ISSUE #2: 'c' directive returns false
-		$this->assertFalse($result, 'KNOWN ISSUE #2: "c" directive returns false');
-
-		// Directive letter IS captured
+		$this->assertTrue($result);
 		$this->assertSame('c', $side->directive);
-
-		// KNOWN ISSUE #1: multi-digit "10" parsed as "1"
-		$this->assertSame([3, 5, 8, 1], $side->argument);
+		$this->assertSame([3, 5, 8, 10], $side->argument);
 	}
 
 	public function test_decode_directive_line_invalid_directive(): void
@@ -365,8 +376,6 @@ final class SideTest extends TestCase
 
 		$this->assertTrue($result);
 		$this->assertSame('d', $side->directive);
-
-		// POST-PATCH: $value carry-over is FIXED
 		$this->assertSame([5, 7, 3, 4], $side->argument);
 	}
 
@@ -375,9 +384,9 @@ final class SideTest extends TestCase
 		$side = new Side("5,7a10,12\n");
 		$result = $side->decode_directive_line();
 
-		$this->markTestIncomplete(
-			'KNOWN ISSUE #2: "a" directive returns false — verify after fix'
-			);
+		$this->assertTrue($result);
+		$this->assertSame('a', $side->directive);
+		$this->assertSame([5, 7, 10, 12], $side->argument);
 	}
 
 	public function test_decode_directive_line_range_form_change(): void
@@ -385,9 +394,9 @@ final class SideTest extends TestCase
 		$side = new Side("3,5c8,10\n");
 		$result = $side->decode_directive_line();
 
-		$this->markTestIncomplete(
-			'KNOWN ISSUE #2: "c" directive returns false — verify after fix'
-			);
+		$this->assertTrue($result);
+		$this->assertSame('c', $side->directive);
+		$this->assertSame([3, 5, 8, 10], $side->argument);
 	}
 
 	public function test_decode_directive_line_single_digit_delete(): void
@@ -397,9 +406,17 @@ final class SideTest extends TestCase
 
 		$this->assertTrue($result);
 		$this->assertSame('d', $side->directive);
-
-		// POST-PATCH: $value carry-over is FIXED
 		$this->assertSame([3, 0, 5, 0], $side->argument);
+	}
+
+	public function test_decode_directive_line_multi_digit_line_numbers(): void
+	{
+		$side = new Side("12,14c15\n");
+		$result = $side->decode_directive_line();
+
+		$this->assertTrue($result);
+		$this->assertSame('c', $side->directive);
+		$this->assertSame([12, 14, 15, 0], $side->argument);
 	}
 
 	public function test_skip_line_skips_non_directive_lines(): void

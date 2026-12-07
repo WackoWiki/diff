@@ -18,8 +18,6 @@ declare(strict_types=1);
 
 namespace Diff;
 
-
-
 /**
  * Class representing a 'diff' between two sequences of strings.
  */
@@ -38,7 +36,7 @@ class Diff
 	 */
 	public function __construct(array $from_lines, array $to_lines)
 	{
-		$engine = new Engine\DiffEngine;
+		$engine = new Engine\DiffEngine();
 		$this->edits = $engine->diff($from_lines, $to_lines);
 	}
 }

@@ -14,8 +14,6 @@ namespace Diff\Engine;
  */
 class DiffEngine
 {
-	private const USE_ASSERTS = false;
-
 	/** @var array<int, bool> */
 	private array $xchanged;
 	/** @var array<int, bool> */
@@ -35,9 +33,14 @@ class DiffEngine
 	private array $in_seq = [];
 
 	/**
-	 * @param array<int, string> $from_lines
-	 * @param array<int, string> $to_lines
-	 * @return array<int, DiffOp>
+	 * Computes the difference between two sequences of lines.
+	 *
+	 * The result is a list of edit operations that, applied in order,
+	 * turn $from_lines into $to_lines.
+	 *
+	 * @param array<int, string> $from_lines An array of strings (typically lines from a file).
+	 * @param array<int, string> $to_lines   An array of strings.
+	 * @return array<int, DiffOp> The edit operations.
 	 */
 	public function diff(array $from_lines, array $to_lines): array
 	{
@@ -75,7 +78,7 @@ class DiffEngine
 		// Ignore lines which do not exist in both files.
 		for ($xi = $skip; $xi < $n_from - $endskip; $xi++)
 		{
-			$xhash[$from_lines[$xi]] = 1;
+			$xhash[$from_lines[$xi]] = true;
 		}
 
 		for ($yi = $skip; $yi < $n_to - $endskip; $yi++)
@@ -87,7 +90,7 @@ class DiffEngine
 				continue;
 			}
 
-			$yhash[$line] = 1;
+			$yhash[$line] = true;
 			$this->yv[] = $line;
 			$this->yind[] = $yi;
 		}
@@ -106,11 +109,11 @@ class DiffEngine
 		}
 
 		// Find the LCS.
-		$this->_compareseq(0, count($this->xv), 0, count($this->yv));
+		$this->compare_seq(0, count($this->xv), 0, count($this->yv));
 
 		// Merge edits when possible.
-		$this->_shift_boundaries($from_lines, $this->xchanged, $this->ychanged);
-		$this->_shift_boundaries($to_lines, $this->ychanged, $this->xchanged);
+		$this->shift_boundaries($from_lines, $this->xchanged, $this->ychanged);
+		$this->shift_boundaries($to_lines, $this->ychanged, $this->xchanged);
 
 		// Compute the edit operations.
 		$edits = [];
@@ -118,8 +121,8 @@ class DiffEngine
 
 		while ($xi < $n_from || $yi < $n_to)
 		{
-			self::USE_ASSERTS && assert($yi < $n_to || $this->xchanged[$xi]);
-			self::USE_ASSERTS && assert($xi < $n_from || $this->ychanged[$yi]);
+			assert($yi < $n_to || $this->xchanged[$xi]);
+			assert($xi < $n_from || $this->ychanged[$yi]);
 
 			// Skip matching "snake".
 			$copy = [];
@@ -171,7 +174,7 @@ class DiffEngine
 	 *
 	 * @return array{0: int, 1: array<int, array{0: int, 1: int}>}
 	 */
-	private function _diag(int $xoff, int $xlim, int $yoff, int $ylim, int $nchunks): array
+	private function diag(int $xoff, int $xlim, int $yoff, int $ylim, int $nchunks): array
 	{
 		$flip = false;
 
@@ -232,8 +235,8 @@ class DiffEngine
 					{
 						if (empty($this->in_seq[$y]))
 						{
-							$k = $this->_lcs_pos($y);
-							self::USE_ASSERTS && assert($k > 0);
+							$k = $this->lcs_pos($y);
+							assert($k > 0);
 							$ymids[$k] = $ymids[$k - 1];
 							$found_empty = true;
 						}
@@ -242,16 +245,16 @@ class DiffEngine
 					{
 						if ($y > $this->seq[$k - 1])
 						{
-							self::USE_ASSERTS && assert($y < $this->seq[$k]);
+							assert($y < $this->seq[$k]);
 							// Optimization: next match replaces previous.
 							$this->in_seq[$this->seq[$k]] = false;
 							$this->seq[$k] = $y;
-							$this->in_seq[$y] = 1;
+							$this->in_seq[$y] = true;
 						}
 						elseif (empty($this->in_seq[$y]))
 						{
-							$k = $this->_lcs_pos($y);
-							self::USE_ASSERTS && assert($k > 0);
+							$k = $this->lcs_pos($y);
+							assert($k > 0);
 							$ymids[$k] = $ymids[$k - 1];
 						}
 					}
@@ -274,14 +277,19 @@ class DiffEngine
 		return [$this->lcs, $seps];
 	}
 
-	private function _lcs_pos(int $ypos): int
+	/**
+	 * Finds the position of $ypos in the longest common subsequence.
+	 *
+	 * @return int The 1-based position of $ypos within the LCS.
+	 */
+	private function lcs_pos(int $ypos): int
 	{
 		$end = $this->lcs;
 
 		if ($end === 0 || $ypos > $this->seq[$end])
 		{
 			$this->seq[++$this->lcs] = $ypos;
-			$this->in_seq[$ypos] = 1;
+			$this->in_seq[$ypos] = true;
 			return $this->lcs;
 		}
 
@@ -299,11 +307,11 @@ class DiffEngine
 			}
 		}
 
-		self::USE_ASSERTS && assert($ypos !== $this->seq[$end]);
+		assert($ypos !== $this->seq[$end]);
 
 		$this->in_seq[$this->seq[$end]] = false;
 		$this->seq[$end] = $ypos;
-		$this->in_seq[$ypos] = 1;
+		$this->in_seq[$ypos] = true;
 
 		return $end;
 	}
@@ -313,7 +321,7 @@ class DiffEngine
 	 *
 	 * The results are recorded in $this->{x,y}changed[].
 	 */
-	private function _compareseq(int $xoff, int $xlim, int $yoff, int $ylim): void
+	private function compare_seq(int $xoff, int $xlim, int $yoff, int $ylim): void
 	{
 		// Slide down the bottom initial diagonal.
 		while ($xoff < $xlim && $yoff < $ylim
@@ -338,7 +346,7 @@ class DiffEngine
 		else
 		{
 			$nchunks = min(7, $xlim - $xoff, $ylim - $yoff) + 1;
-			[$lcs, $seps] = $this->_diag($xoff, $xlim, $yoff, $ylim, $nchunks);
+			[$lcs, $seps] = $this->diag($xoff, $xlim, $yoff, $ylim, $nchunks);
 		}
 
 		if ($lcs === 0)
@@ -346,11 +354,11 @@ class DiffEngine
 			// X and Y sequences have no common subsequence: mark all changed.
 			while ($yoff < $ylim)
 			{
-				$this->ychanged[$this->yind[$yoff++]] = 1;
+				$this->ychanged[$this->yind[$yoff++]] = true;
 			}
 			while ($xoff < $xlim)
 			{
-				$this->xchanged[$this->xind[$xoff++]] = 1;
+				$this->xchanged[$this->xind[$xoff++]] = true;
 			}
 		}
 		else
@@ -360,7 +368,7 @@ class DiffEngine
 			for ($i = 1, $n = count($seps); $i < $n; $i++)
 			{
 				$pt2 = $seps[$i];
-				$this->_compareseq($pt1[0], $pt2[0], $pt1[1], $pt2[1]);
+				$this->compare_seq($pt1[0], $pt2[0], $pt1[1], $pt2[1]);
 				$pt1 = $pt2;
 			}
 		}
@@ -375,12 +383,12 @@ class DiffEngine
 	 * @param array<int, bool>   $changed
 	 * @param array<int, bool>   $other_changed
 	 */
-	private function _shift_boundaries(array $lines, array &$changed, array $other_changed): void
+	private function shift_boundaries(array $lines, array &$changed, array $other_changed): void
 	{
 		$i = 0;
 		$j = 0;
 
-		self::USE_ASSERTS && assert(count($lines) === count($changed));
+		assert(count($lines) === count($changed));
 		$len = count($lines);
 		$other_len = count($other_changed);
 
@@ -402,7 +410,7 @@ class DiffEngine
 
 			while ($i < $len && empty($changed[$i]))
 			{
-				self::USE_ASSERTS && assert($j < $other_len && empty($other_changed[$j]));
+				assert($j < $other_len && empty($other_changed[$j]));
 				$i++;
 				$j++;
 				while ($j < $other_len && !empty($other_changed[$j]))
@@ -435,18 +443,18 @@ class DiffEngine
 				 */
 				while ($start > 0 && $lines[$start - 1] === $lines[$i - 1])
 				{
-					$changed[--$start] = 1;
+					$changed[--$start] = true;
 					$changed[--$i] = false;
 					while ($start > 0 && !empty($changed[$start - 1]))
 					{
 						$start--;
 					}
-					self::USE_ASSERTS && assert($j > 0);
+					assert($j > 0);
 					while ($other_changed[--$j])
 					{
 						continue;
 					}
-					self::USE_ASSERTS && assert($j >= 0 && empty($other_changed[$j]));
+					assert($j >= 0 && empty($other_changed[$j]));
 				}
 
 				$corresponding = $j < $other_len ? $i : $len;
@@ -458,13 +466,13 @@ class DiffEngine
 				while ($i < $len && $lines[$start] === $lines[$i])
 				{
 					$changed[$start++] = false;
-					$changed[$i++] = 1;
+					$changed[$i++] = true;
 					while ($i < $len && !empty($changed[$i]))
 					{
 						$i++;
 					}
 
-					self::USE_ASSERTS && assert($j < $other_len && empty($other_changed[$j]));
+					assert($j < $other_len && empty($other_changed[$j]));
 					$j++;
 					if ($j < $other_len && !empty($other_changed[$j]))
 					{
@@ -479,14 +487,14 @@ class DiffEngine
 
 			while ($corresponding < $i)
 			{
-				$changed[--$start] = 1;
-				$changed[--$i] = 0;
-				self::USE_ASSERTS && assert($j > 0);
+				$changed[--$start] = true;
+				$changed[--$i] = false;
+				assert($j > 0);
 				while ($other_changed[--$j])
 				{
 					continue;
 				}
-				self::USE_ASSERTS && assert($j >= 0 && empty($other_changed[$j]));
+				assert($j >= 0 && empty($other_changed[$j]));
 			}
 		}
 	}

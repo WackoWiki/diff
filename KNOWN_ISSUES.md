@@ -1,106 +1,83 @@
 # Known Issues
 
-This document tracks known issues in the modernized PHP 8.3+ port of the
-classic diff library. These are pre-existing quirks inherited from the
-original Perl → PHP port lineage and are documented here to ensure they
-are not lost during future maintenance.
+This document tracks known issues in the modernized PHP 8.4+ port of the
+classic diff library. These are quirks inherited from the original
+Perl → PHP port lineage and are documented here to ensure they are not
+lost during future maintenance.
 
 ---
 
-## Issue #1: Multi-digit numbers only parse first digit
+## Resolved Issues
 
-**Severity:** Medium (affects line-count calculations)
+### Issue #1: Multi-digit numbers only parse first digit (FIXED)
 
-**Affected versions:** All versions
+**Severity:** Medium (affected line-count calculations)
+
+**Affected versions:** All versions before the PHP 8.4 modernization
 
 **Description:**
 
-When a directive state encounters a multi-digit number (e.g., `10`, `12`),
-only the FIRST digit is parsed into `$value`. Subsequent digits are silently
-skipped.
+When a directive state encountered a multi-digit number (e.g., `10`, `12`),
+only the FIRST digit was parsed into `$value`. Subsequent digits were
+silently skipped.
 
 **Examples:**
 
-| Input          | Expected argument  | Actual argument    |
-|----------------|-------------------|-------------------|
-| `"5a10\n"`     | `[5, 0, 10, 0]`   | `[5, 0, 1, 0]`     |
-| `"3,5c8,10\n"` | `[3, 5, 8, 10]`   | `[3, 5, 8, 1]`     |
+| Input          | Expected argument  | Actual argument (before) |
+|----------------|-------------------|--------------------------|
+| `"5a10\n"`     | `[5, 0, 10, 0]`   | `[5, 0, 1, 0]`           |
+| `"3,5c8,10\n"` | `[3, 5, 8, 10]`   | `[3, 5, 8, 1]`           |
 
 **Root cause:**
 
-The inner digit-parsing loop in `decode_directive_line()` terminates
-after one iteration instead of consuming all consecutive digits:
+Not the digit loop itself — the loop was intact. The real culprit was the
+character accessor in `Side`, which used the short ternary operator as a
+fallback for "end of string":
 
 ```php
-if ($this->isdigit($this->character))
+$this->character = mb_substr($this->content, $this->cursor, 1) ?: '';
+```
+
+The string `"0"` is falsy in PHP, so every `0` character was replaced by the
+empty string. The parser therefore stopped the digit loop at the first `0`
+and never saw the rest of the number.
+
+**Resolution:**
+
+`mb_substr()` already returns an empty string when the cursor points behind
+the end of the content, so the fallback is not needed at all. The accessor
+was extracted into `Side::character_at()` and the falsy fallback removed:
+
+```php
+private function character_at(int $cursor): string
 {
-    $value = 0;
-    while ($this->isdigit($this->character))  // ← loop exits after 1 iteration
-    {
-        $value = 10 * $value + (int) ($this->character - '0');
-        $this->nextchar();
-    }
+	return mb_substr($this->content, $cursor, 1);
 }
 ```
 
-Suspected cause: a recent patch may have inadvertently changed the loop
-condition or scoping. Requires review of the patch diff against the
-original `Side.php`.
-
-**Proposed fix:**
-
-Verify the inner while loop is correctly consuming all consecutive
-digits while ensuring `$value` is properly scoped:
-
-```php
-while (!$error && $state < 4)
-{
-    $value = 0;  // Reset at top of outer loop
-    if ($this->isdigit($this->character))
-    {
-        while ($this->isdigit($this->character))  // Inner loop intact
-        {
-            $value = 10 * $value + (int) ($this->character - '0');
-            $this->nextchar();
-        }
-    }
-    elseif ($state !== 1 && $state !== 3)
-    {
-        $error = true;
-    }
-
-    $this->argument[$state] = $value;
-    // ...
-}
-```
-
-**Workaround for callers:**
-
-Line-count consumers should defensively handle single-digit values
-as approximations of actual line counts. For WackoWiki's diff
-display, the visual difference between `1` and `10` lines is
-negligible for typical page revisions.
+The digit value itself is now computed by `Side::digit_value()` instead of
+the invalid string arithmetic `$this->character - '0'`.
 
 ---
 
-## Issue #2: `'a'` and `'c'` directives return false from `decode_directive_line()`
+### Issue #2: `'a'` and `'c'` directives return false from `decode_directive_line()` (FIXED)
 
-**Severity:** Medium (affects diff display logic)
+**Severity:** Medium (affected diff display logic)
 
-**Affected versions:** All versions
+**Affected versions:** All versions before the PHP 8.4 modernization
 
 **Description:**
 
-`decode_directive_line()` returns `false` (indicating parse error) for
-well-formed `'a'` and `'c'` directives, but returns `true` for `'d'`
-directives. The argument array and directive letter ARE populated
+`decode_directive_line()` returned `false` (indicating a parse error) for
+well-formed `'a'` and `'c'` directives, but returned `true` for `'d'`
+directives. The argument array and the directive letter were populated
 correctly before the false return.
 
 **Examples:**
 
 ```
-Input                | Expected  | Actual
----------------------|-----------|--------
+Input                | Expected  | Actual (before)
+---------------------|-----------|---------------
 "5a10\n"             | true      | false
 "3,5c8,10\n"         | true      | false
 "5,7d3\n"            | true      | true ✓
@@ -108,46 +85,26 @@ Input                | Expected  | Actual
 
 **Root cause:**
 
-Unknown. The `case 1:` switch handles all three letters identically:
+The same falsy `"0"` bug as in Issue #1. In `"5a10\n"` the number `10` was
+truncated to `1`, which left the parser sitting on the wrong character when
+it reached the final state. That state requires a newline, but the parser
+saw the empty string instead, and reported an error.
 
-```php
-case 1:
-    if ($this->character === 'a' || $this->character === 'd' || $this->character === 'c')
-    {
-        $this->directive = $this->character;
-        $this->nextchar();
-    }
-    else
-    {
-        $error = true;
-    }
-    break;
-```
+Fixing Issue #1 fixed Issue #2 as well.
 
-Suspected causes (in order of likelihood):
+**Resolution:**
 
-1. **Subtle logic bug** in the trailing-newline consumer for `'a'`/`'c'`
-2. **PHP 8.x behavior change** in `mb_substr` or related string functions
-3. **State machine edge case** when multi-digit truncation (Issue #1)
-   interacts with the error-setting code path
+With the character accessor fixed, all three directive letters parse
+correctly:
 
-**Workaround for callers:**
-
-In `wackowiki/src/handler/page/diff.php`, the existing code already
-ignores the return value of `decode_directive_line()` in some paths.
-The argument array is still populated, so the diff logic continues to
-work despite the false return.
-
-**Proposed fix:**
-
-Requires deeper investigation. Likely involves adding a debug print
-of the parser state machine for `'a'`/`'c'` inputs and comparing to
-the working `'d'` path. Once isolated, the fix is probably a few
-lines in `Side::decode_directive_line()`.
+| Input            | Result | Directive | Argument          |
+|------------------|--------|-----------|-------------------|
+| `"5a10\n"`       | `true` | `a`       | `[5, 0, 10, 0]`   |
+| `"5,7d3\n"`      | `true` | `d`       | `[5, 7, 3, 0]`    |
+| `"3,5c8,10\n"`   | `true` | `c`       | `[3, 5, 8, 10]`   |
+| `"5,7a10,12\n"`  | `true` | `a`       | `[5, 7, 10, 12]`  |
 
 ---
-
-## Resolved Issues
 
 ### Issue #0: `$value` carry-over between states (FIXED)
 
@@ -159,8 +116,48 @@ rather than being `0`.
 **Example:** `"5a10\n"` previously produced `[5, 5, 1, 1]`.
 
 **Resolution:** Fixed by ensuring `$value` is reset at the start of
-each outer-loop iteration. Now correctly produces `[5, 0, 1, 0]`
-(multi-digit parsing still broken — see Issue #1).
+each outer-loop iteration. Now correctly produces `[5, 0, 10, 0]`.
+
+---
+
+### Issue #3: The character `0` was dropped when splitting text into words (FIXED)
+
+**Severity:** Medium (silently changed the compared content)
+
+**Description:**
+
+`Side::split_file_into_words()` lost every `0` character, because the same
+falsy `"0"` bug turned it into an empty string and ended the word early.
+
+**Example:**
+
+| Input       | Output before | Output after |
+|-------------|---------------|--------------|
+| `"a0 b"`    | `"a\nb\n"`    | `"a0\nb\n"`  |
+| `"version 1.0"` | `"version 1.\n"` | `"version 1.0\n"` |
+
+**Resolution:** Same as Issue #1 — the falsy fallback was removed from the
+character accessor.
+
+---
+
+## Open Issues
+
+### Issue #4: Digits from non-ASCII scripts are read as 0
+
+**Severity:** Low (diff directives are always ASCII in practice)
+
+**Description:**
+
+`Side::isdigit()` recognises every Unicode decimal digit, but
+`Side::digit_value()` only converts ASCII digits (`0`–`9`). A directive
+line that uses, for example, Arabic-Indic digits is parsed without an
+error, but the line numbers are read as `0`.
+
+**Workaround for callers:**
+
+Diff directive lines are produced by `Diff\DiffFormatter` and always use
+ASCII digits. No action is required for normal usage.
 
 ---
 

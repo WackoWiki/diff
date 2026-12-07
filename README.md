@@ -4,17 +4,18 @@ A modernized PHP diff library originally derived from WackoWiki's PHP port of
 Geoffrey T. Dairiki's `Algorithm::Diff` Perl module, itself based on Ned Konz's
 work and the GNU diff algorithm from François Pinard (1992).
 
-This fork modernizes the codebase for PHP 8.3+ with strict types, proper namespacing,
-and a full PHPUnit 11 test suite.
+This fork modernizes the codebase for PHP 8.4+ with strict types, proper namespacing,
+and a full PHPUnit 12 test suite that is checked by PHPStan at level `max`.
 
 ---
 
 ## Features
 
-- **Strict types** throughout — full PHP 8.3+ compatibility
+- **Strict types** throughout — full PHP 8.4+ compatibility
 - **Word-level diffs** — for inline comparison via `Diff\Side`
 - **Line-level diffs** — classic GNU diff format via `Diff\Diff` + `Diff\DiffFormatter`
-- **Fully tested** — 95+ unit tests covering all classes
+- **Fully tested** — 116+ unit tests covering all classes
+- **Statically analysed** — PHPStan level `max` runs as part of the test suite
 - **Zero dependencies** — pure PHP, no external libraries
 - **GPL-2.0-or-later** — open source license
 
@@ -22,9 +23,9 @@ and a full PHPUnit 11 test suite.
 
 ## Requirements
 
-- **PHP 8.3** or higher
+- **PHP 8.4** or higher
 - **Composer** (for installation and testing)
-- **PHPUnit 11** (development only)
+- **PHPUnit 12** and **PHPStan 2** (development only)
 
 ---
 
@@ -87,14 +88,11 @@ echo $output;
 
 **Output:**
 ```
-1,2c1,3
-< The quick brown fox
-< jumps over the lazy dog
----
-> The quick brown fox
-> jumps over the lazy cat
-> and runs away
+2c2,3
 ```
+
+The formatter emits the classic diff *directives* only. Turning them into a
+full `<`/`>` diff is left to the caller, which knows the surrounding context.
 
 ### 2. Inspect Diff Operations
 
@@ -142,9 +140,9 @@ For word-level diffs (useful for inline comparison UIs):
 
 declare(strict_types=1);
 
-use Diff\Side;
 use Diff\Diff;
 use Diff\DiffFormatter;
+use Diff\Side;
 
 $text_a = "The quick brown fox";
 $text_b = "The slow brown fox";
@@ -166,9 +164,7 @@ $diff = new Diff(explode("\n", $body_a), explode("\n", $body_b));
 $formatter = new DiffFormatter();
 $output = new Side($formatter->format($diff));
 
-$resync_left  = 0;
-$resync_right = 0;
-$output_text  = '';
+$output_text = '';
 $count_total_right = $side_b->getposition();
 $side_a->init();
 $side_b->init();
@@ -177,41 +173,39 @@ while (!$output->isend())
 {
 	$output->skip_line();
 
-	if ($output->decode_directive_line())
+	if (!$output->decode_directive_line())
 	{
-		$argument = $output->getargument();
-		$letter   = $output->getdirective();
+		continue;
+	}
 
-		$resync_left = match ($letter)
-		{
-			'a'        => $argument[0],
-			'd', 'c'   => $argument[0] - 1,
-		};
-		$resync_right = match ($letter)
-		{
-			'a'  => $argument[2] - 1,
-			'd'  => $argument[2],
-			'c'  => $argument[2] - 1,
-		};
+	$argument = $output->getargument();
+	$letter = $output->getdirective();
 
-		$side_a->skip_until_ordinal($resync_left);
-		$side_b->copy_until_ordinal($resync_right, $output_text);
+	[$resync_left, $resync_right] = match ($letter)
+	{
+		'a' => [(int) $argument[0], (int) $argument[2] - 1],
+		'd' => [(int) $argument[0] - 1, (int) $argument[2]],
+		'c' => [(int) $argument[0] - 1, (int) $argument[2] - 1],
+		default => throw new \LogicException('Unknown diff directive: ' . $letter),
+	};
 
-		if ($letter === 'd' || $letter === 'c')
-		{
-			$side_a->copy_whitespace($output_text);
-			$output_text .= '**[DELETED]** ';
-			$side_a->copy_word($output_text);
-			$side_a->copy_until_ordinal($argument[1], $output_text);
-		}
+	$side_a->skip_until_ordinal($resync_left);
+	$side_b->copy_until_ordinal($resync_right, $output_text);
 
-		if ($letter === 'a' || $letter === 'c')
-		{
-			$side_b->copy_whitespace($output_text);
-			$output_text .= ' **[INSERTED]** ';
-			$side_b->copy_word($output_text);
-			$side_b->copy_until_ordinal($argument[3], $output_text);
-		}
+	if ($letter === 'd' || $letter === 'c')
+	{
+		$side_a->copy_whitespace($output_text);
+		$output_text .= '**[DELETED]** ';
+		$side_a->copy_word($output_text);
+		$side_a->copy_until_ordinal((int) $argument[1], $output_text);
+	}
+
+	if ($letter === 'a' || $letter === 'c')
+	{
+		$side_b->copy_whitespace($output_text);
+		$output_text .= ' **[INSERTED]** ';
+		$side_b->copy_word($output_text);
+		$side_b->copy_until_ordinal((int) $argument[3], $output_text);
 	}
 }
 
@@ -221,7 +215,7 @@ echo $output_text;
 
 **Output:**
 ```
-The [DELETED]quick **[INSERTED]**slow brown fox
+The **[DELETED]** quick  **[INSERTED]** slow brown fox
 ```
 
 ### 4. Empty Inputs
@@ -276,7 +270,9 @@ Diff\Side
 
 ## Testing
 
-This library has a comprehensive PHPUnit 11 test suite covering all 9 classes.
+This library has a comprehensive PHPUnit 12 test suite covering all 9 classes.
+Static analysis with PHPStan (level `max`) is part of the default test run,
+so `composer test` refuses to pass on any type error.
 
 ### Run Tests
 
@@ -284,27 +280,37 @@ This library has a comprehensive PHPUnit 11 test suite covering all 9 classes.
 # Install dev dependencies
 composer install
 
-# Run all tests
-./vendor/bin/phpunit
+# Run PHPStan and PHPUnit (this is what CI should run)
+composer test
+
+# Run only the unit tests
+composer phpunit
+
+# Run only the static analysis
+composer phpstan
 
 # Run with verbose output
-./vendor/bin/phpunit --testdox
+composer test:verbose
 
-# Run specific test class
+# Run a single test class
 ./vendor/bin/phpunit tests/SideTest.php
 
+# Run a single test method
+composer test:filter test_decode_directive_line_add
+
 # Run with coverage report (requires Xdebug or PCOV)
-./vendor/bin/phpunit --coverage-text
+composer test:coverage
 ```
 
 ### Test Coverage
 
 The test suite includes:
 
-- **95+ test cases** covering all public APIs
+- **116+ test cases** covering all public APIs
 - **Edge cases**: empty inputs, unicode, state reset between instances
 - **Algorithm validation**: LCS behavior, duplicate lines, boundary detection
 - **Strict types verification**: ensures no `null` coercion regressions
+- **Integration test**: the complete word level diff pipeline used by WackoWiki
 
 ---
 
@@ -341,6 +347,7 @@ composer install
 │   ├── DiffTest.php
 │   ├── DiffFormatterTest.php
 │   ├── SideTest.php
+│   ├── WordDiffTest.php
 │   └── Engine/
 │       ├── DiffEngineTest.php
 │       ├── DiffOpTest.php
@@ -349,16 +356,27 @@ composer install
 │       ├── DiffOpCopyTest.php
 │       └── DiffOpDeleteTest.php
 ├── composer.json
+├── phpstan.neon
 ├── phpunit.xml
+├── KNOWN_ISSUES.md
 └── README.md
 ```
 
 ### Coding Standards
 
-- **PHP 8.3+ strict types** — every file starts with `declare(strict_types=1);`
+- **PHP 8.4+ strict types** — every file starts with `declare(strict_types=1);`
+- **Tabs for indentation** — one tab per level, never spaces
+- **Allman braces** — opening braces always sit on their own line
+- **snake_case** — functions, methods, object properties and local variables
+- **CamelCase** — class names
 - **PSR-4** — namespacing follows `Diff\` and `Diff\Tests\` conventions
 - **Type declarations** — all parameters and returns are typed
+- **PHPStan level `max`** — no type errors, no baselines, no ignores
 - **No dependencies** — pure PHP, no runtime dependencies
+
+The public API keeps the historical names of the original library
+(`Side::getposition()`, `DiffFormatter::_block()`, `DiffOp::$orig`, …) so that
+existing consumers such as WackoWiki keep working unchanged.
 
 ---
 
@@ -376,11 +394,14 @@ This library traces its lineage through several iterations:
 
 ### Modernization (2024+)
 
-The codebase was modernized for PHP 8.3+ with:
+The codebase was modernized for PHP 8.4+ with:
 - Strict type declarations throughout
 - Proper namespacing under `Diff\`
-- Complete PHPUnit 11 test suite
+- Complete PHPUnit 12 test suite
+- PHPStan level `max` wired into the test script
 - Modernized method signatures and return types
+- Consistent style: tabs, Allman braces, `snake_case` members, `CamelCase` classes
+- Fixed the directive parser, which used to drop every `0` character
 
 ---
 
@@ -402,7 +423,7 @@ Contributions are welcome! Please:
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/improvement`)
 3. Add tests for any new functionality
-4. Ensure all tests pass (`./vendor/bin/phpunit`)
+4. Ensure all tests pass (`composer test`)
 5. Submit a pull request
 
 ---

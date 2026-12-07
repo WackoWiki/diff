@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Diff;
 
+use Diff\Engine\DiffOp;
+
 /**
  * A class to format Diffs.
  *
@@ -16,14 +18,16 @@ class DiffFormatter
 	/**
 	 * Format a diff.
 	 *
-	 * @param \Diff\Diff $diff A Diff object.
+	 * @param Diff $diff A Diff object.
 	 * @return string The formatted output.
 	 */
 	public function format(Diff $diff): string
 	{
-		$xi = $yi = 1;
+		$xi = 1;
+		$yi = 1;
+		$x0 = 1;
+		$y0 = 1;
 		$block = false;
-		$context = [];
 
 		$this->_start_diff();
 
@@ -33,7 +37,7 @@ class DiffFormatter
 			{
 				if (is_array($block))
 				{
-					if (count($edit->orig) <= 0)
+					if ($edit->norig() <= 0)
 					{
 						$block[] = $edit;
 					}
@@ -56,15 +60,8 @@ class DiffFormatter
 				$block[] = $edit;
 			}
 
-			if ($edit->orig)
-			{
-				$xi += count($edit->orig);
-			}
-
-			if ($edit->final)
-			{
-				$yi += count($edit->final);
-			}
+			$xi += $edit->norig();
+			$yi += $edit->nfinal();
 		}
 
 		if (is_array($block))
@@ -75,6 +72,11 @@ class DiffFormatter
 		return $this->_end_diff();
 	}
 
+	/**
+	 * Starts a new block of changes.
+	 *
+	 * @param array<int, DiffOp> $edits The edit operations of the block.
+	 */
 	public function _block(int $xbeg, int $xlen, int $ybeg, int $ylen, array &$edits): void
 	{
 		$this->_start_block($this->_block_header($xbeg, $xlen, $ybeg, $ylen));
